@@ -102,7 +102,7 @@ def leer(gpkg):
             "zona": r.get("ZONA_NOMBRE") or zonas.get(zid, {}).get("nombre", f"Zona {zid}"),
             "empleados": lista_concatenada(r.get("EMPLEADOS")),
             "tareas": tareas,
-            "horas": num(r.get("HORAS_TOTALES")) or sum(t["h"] for t in tareas),
+            "horas": num(r.get("HORAS_POR_TRABAJADOR")) or sum(t["h"] for t in tareas),
             "extra": num(r.get("HORAS_EXTRA")) if "HORAS_EXTRA" in cols else 0.0,
             "pelig": num(r.get("HORAS_PELIGROSIDAD")) if "HORAS_PELIGROSIDAD" in cols else 0.0,
             "obs": r.get("observ_actuacion") or "",
@@ -265,13 +265,13 @@ tr.fila{cursor:pointer}tr.fila:hover td{background:#F0F4EF}
  <div class="kpi"><b id="kPartes">0</b><span id="kPartesL">Partes</span></div>
  <div class="kpi"><b id="kZonas">0</b><span>Zonas trabajadas</span></div>
  <div class="kpi"><b id="kTareas">0</b><span>Tareas realizadas</span></div>
- <div class="kpi"><b id="kHH">0</b><span>Horas-hombre</span></div>
+ <div class="kpi"><b id="kHH">0</b><span>Horas totales</span></div>
  <div class="kpi"><b id="kExtra">0</b><span>Horas extra</span></div>
  <div class="kpi"><b id="kPel">0</b><span>Horas peligrosidad</span></div>
 </div>
 <div class="grid">
  <div class="card"><h2>Dónde se trabaja · pincha una zona para filtrar</h2><div id="mapa"></div>
-  <div class="ley">Zonas: <i style="background:#7CFC00;border:2px solid #B8FF5A"></i>sin trabajos en el filtro <i style="background:#FFEB3C"></i>pocas horas-hombre <i style="background:#DC3714"></i>muchas <i style="background:#3D8BFF"></i>solo programadas · el círculo crece con las horas-hombre (se oculta al acercar)</div></div>
+  <div class="ley">Zonas: <i style="background:#7CFC00;border:2px solid #B8FF5A"></i>sin trabajos en el filtro <i style="background:#FFEB3C"></i>pocas horas totales <i style="background:#DC3714"></i>muchas <i style="background:#3D8BFF"></i>solo programadas · el círculo crece con las horas totales (se oculta al acercar)</div></div>
  <div class="lado">
   <div class="card"><h2>Horas por trabajador · pincha para filtrar</h2><div class="bars" id="bEmp"></div>
    <div class="ley"><i style="background:#5E9A68"></i>ordinarias <i style="background:#E0A030"></i>extra <i style="background:#C0392B"></i>peligrosidad</div></div>
@@ -279,7 +279,7 @@ tr.fila{cursor:pointer}tr.fila:hover td{background:#F0F4EF}
  </div>
 </div>
 <div class="tabla card"><h2>Partes (<span id="nFil">0</span>) · pincha una fila para verla en el mapa</h2>
-<table><thead><tr><th>Fecha</th><th>Estado</th><th>Zona</th><th>Empleados</th><th>Tareas (horas)</th><th class="num">Horas</th><th class="num">H-hombre</th><th class="num">Extra</th><th class="num">Pelig.</th><th>Observaciones</th></tr></thead><tbody id="tb"></tbody></table></div>
+<table><thead><tr><th>Fecha</th><th>Estado</th><th>Zona</th><th>Empleados</th><th>Tareas (horas)</th><th class="num">H/trabajador</th><th class="num">H. totales</th><th class="num">Extra</th><th class="num">Pelig.</th><th>Observaciones</th></tr></thead><tbody id="tb"></tbody></table></div>
 <script>
 let D=/*__DATOS__*/null;
 function arrancar(){
@@ -315,7 +315,7 @@ function estilo(id){const s=stat[id],mx=Math.max(1,...Object.values(stat).map(v=
  return{color:sel?'#FF3B30':'#FFFFFF',weight:sel?4:2.5,fillColor:c,fillOpacity:.75}}
 function tip(p){const s=stat[p.id];if(!s)return `<b>${p.nombre}</b><br>Sin trabajos con los filtros actuales`;
  const top=Object.entries(s.tar).sort((a,b)=>b[1]-a[1]).slice(0,5).map(([t,n])=>`${t}: ${n}`).join('<br>');
- return `<b>${p.nombre}</b><br>${s.n} ejecutadas · ${s.prog} programadas<br>${fmt(s.hh)} h-hombre${s.ult?'<br>Último trabajo: '+fd(s.ult):''}${s.emp.size?'<br>Trabajadores: '+[...s.emp].join(', '):''}<br><br>${top}`}
+ return `<b>${p.nombre}</b><br>${s.n} ejecutadas · ${s.prog} programadas<br>${fmt(s.hh)} h totales${s.ult?'<br>Último trabajo: '+fd(s.ult):''}${s.emp.size?'<br>Trabajadores: '+[...s.emp].join(', '):''}<br><br>${top}`}
 
 function pasa(p,ign){
  if(!F.est.has(p.estado))return false;
@@ -330,7 +330,7 @@ function upd(){
  document.querySelectorAll('#chEst .chip').forEach(c=>c.classList.toggle('on',F.est.has(c.dataset.s)));
  document.querySelectorAll('#chEmp .chip').forEach(c=>c.classList.toggle('on',F.emp.has(c.dataset.e)));
  const sel=D.partes.filter(p=>pasa(p));
- // KPIs (horas-hombre = horas del parte x empleados contados)
+ // KPIs (horas totales = horas por trabajador x empleados contados)
  let hh=0,ex=0,pe=0,nt=0;const zs=new Set();
  sel.forEach(p=>{zs.add(p.zona_id);if(p.estado!=='Ejecutada')return;const ne=empsDe(p).length;const h=F.tarea?tarsDe(p).reduce((a,t)=>a+t.h,0):p.horas;hh+=h*ne;ex+=p.extra*ne;pe+=p.pelig*ne;nt+=tarsDe(p).length;zs.add(p.zona_id)});
  const ne_=sel.filter(p=>p.estado==='Ejecutada').length,np_=sel.filter(p=>p.estado==='Programada').length;
@@ -421,9 +421,9 @@ def generar_excel(partes, empleados, tareas_cat, ruta, demo):
     ws_e = wb.create_sheet("Empleados_Partes")
     ws_t = wb.create_sheet("Tareas")
     hojas = [
-        (ws_p, ["ID_PARTE", "FECHA", "ESTADO", "ZONA", "EMPLEADOS", "N_EMPLEADOS", "TAREAS", "HORAS", "HORAS_HOMBRE", "HORAS_EXTRA", "HORAS_PELIGROSIDAD", "OBSERVACIONES"], "tPartes"),
-        (ws_e, ["ID_PARTE", "FECHA", "ESTADO", "ZONA", "EMPLEADO", "HORAS", "HORAS_EXTRA", "HORAS_PELIGROSIDAD", "HORAS_TOTALES"], "tEmpleados"),
-        (ws_t, ["ID_PARTE", "FECHA", "ESTADO", "ZONA", "TAREA", "HORAS", "N_EMPLEADOS", "HORAS_HOMBRE"], "tTareas"),
+        (ws_p, ["ID_PARTE", "FECHA", "ESTADO", "ZONA", "EMPLEADOS", "N_EMPLEADOS", "TAREAS", "HORAS_POR_TRABAJADOR", "HORAS_TOTALES", "HORAS_EXTRA", "HORAS_PELIGROSIDAD", "OBSERVACIONES"], "tPartes"),
+        (ws_e, ["ID_PARTE", "FECHA", "ESTADO", "ZONA", "EMPLEADO", "HORAS", "HORAS_EXTRA", "HORAS_PELIGROSIDAD", "HORAS_TOTALES_EMPLEADO"], "tEmpleados"),
+        (ws_t, ["ID_PARTE", "FECHA", "ESTADO", "ZONA", "TAREA", "HORAS_POR_TRABAJADOR", "N_EMPLEADOS", "HORAS_TOTALES"], "tTareas"),
     ]
     for ws, cab, _ in hojas:
         ws.append(cab)
@@ -505,7 +505,7 @@ def generar_excel(partes, empleados, tareas_cat, ruta, demo):
     rngE = f'tEmpleados[FECHA],">="&$C$4,tEmpleados[FECHA],"<="&$C$5,tEmpleados[ZONA],{Z},tEmpleados[ESTADO],{S}'
     rngT = f'tTareas[FECHA],">="&$C$4,tTareas[FECHA],"<="&$C$5,tTareas[ZONA],{Z},tTareas[ESTADO],{S}'
     kpis = [("ACTUACIONES", f"=COUNTIFS({rngP})", "0"),
-            ("HORAS-HOMBRE", f"=SUMIFS(tPartes[HORAS_HOMBRE],{rngP})", "#,##0.0"),
+            ("HORAS TOTALES", f"=SUMIFS(tPartes[HORAS_TOTALES],{rngP})", "#,##0.0"),
             ("TAREAS", f"=COUNTIFS({rngT})", "0"),
             ("HORAS EXTRA", f"=SUMIFS(tEmpleados[HORAS_EXTRA],{rngE})", "#,##0.0"),
             ("HORAS PELIGROSIDAD", f"=SUMIFS(tEmpleados[HORAS_PELIGROSIDAD],{rngE})", "#,##0.0")]
@@ -549,15 +549,15 @@ def generar_excel(partes, empleados, tareas_cat, ruta, demo):
 
     # tabla por tarea
     d[f"H{r0-1}"] = "TAREAS (según el estado elegido)"; d[f"H{r0-1}"].font = Font(name="Arial", size=11, bold=True, color=VERDE)
-    for c, h in zip("HIJK", ["TAREA", "Nº VECES", "HORAS", "HORAS-HOMBRE"]):
+    for c, h in zip("HIJK", ["TAREA", "Nº VECES", "H/TRABAJADOR", "HORAS TOTALES"]):
         d[f"{c}{r0}"] = h; d[f"{c}{r0}"].font = f_h; d[f"{c}{r0}"].fill = fill_v
     tar = [t for t in tareas_cat]
     for i, t in enumerate(tar, r0 + 1):
         d[f"H{i}"] = t
         crit = f'{rngT},tTareas[TAREA],$H{i}'
         d[f"I{i}"] = f"=COUNTIFS({crit})"
-        d[f"J{i}"] = f"=SUMIFS(tTareas[HORAS],{crit})"
-        d[f"K{i}"] = f"=SUMIFS(tTareas[HORAS_HOMBRE],{crit})"
+        d[f"J{i}"] = f"=SUMIFS(tTareas[HORAS_POR_TRABAJADOR],{crit})"
+        d[f"K{i}"] = f"=SUMIFS(tTareas[HORAS_TOTALES],{crit})"
         for c in "HIJK":
             d[f"{c}{i}"].font = f_n; d[f"{c}{i}"].border = borde
             if c != "H": d[f"{c}{i}"].number_format = "0" if c == "I" else "#,##0.0"
