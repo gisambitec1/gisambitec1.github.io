@@ -2,7 +2,7 @@ name: Actualizar visor partes Guadix
 
 on:
   schedule:
-    - cron: "13 * * * *"   # cada hora (minuto 13)
+    - cron: "7,37 * * * *"   # cada media hora (minutos 7 y 37)
   workflow_dispatch:
 
 permissions:
