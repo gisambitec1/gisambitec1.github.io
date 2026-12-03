@@ -1,0 +1,54 @@
+name: Actualizar visor partes Guadix
+
+on:
+  schedule:
+    - cron: "13 * * * *"   # cada hora (minuto 13)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: visor-guadix
+  cancel-in-progress: false
+
+jobs:
+  actualizar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Dependencias
+        run: pip install qfieldcloud-sdk shapely pyproj openpyxl cryptography
+
+      - name: Descargar datos de QFieldCloud
+        env:
+          QFIELDCLOUD_URL: https://app.qfield.cloud/api/v1/
+          QFIELDCLOUD_USERNAME: ${{ secrets.QFC_USER }}
+          QFIELDCLOUD_PASSWORD: ${{ secrets.QFC_PASSWORD }}
+        run: |
+          qfieldcloud-cli download-files --filter "*Infraestruc_Verde.gpkg" --force-download --throw-on-error "${{ secrets.QFC_PROJECT_ID }}" datos
+          find datos -type f
+
+      - name: Generar visor (cifrado)
+        env:
+          VISOR_USUARIO: ${{ secrets.VISOR_USUARIO }}
+          VISOR_CLAVE: ${{ secrets.VISOR_CLAVE }}
+        run: |
+          test -n "$VISOR_USUARIO" -a -n "$VISOR_CLAVE" || { echo "Faltan los secrets VISOR_USUARIO / VISOR_CLAVE: no se publica sin contraseña"; exit 1; }
+          GPKG=$(find datos -name "Infraestruc_Verde.gpkg" | head -1)
+          test -n "$GPKG" || { echo "No se ha descargado Infraestruc_Verde.gpkg"; exit 1; }
+          python repo_dashboard_guadix/generar_dashboard.py --gpkg "$GPKG" --out docs --sin-excel
+          touch docs/.nojekyll
+
+      - name: Publicar cambios
+        run: |
+          git config user.name "visor-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add docs/
+          git commit -m "Visor actualizado $(date -u +'%Y-%m-%d %H:%M') UTC" || echo "Sin cambios"
+          git push
