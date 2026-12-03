@@ -14,6 +14,8 @@ Uso:
   python generar_dashboard.py --gpkg ... --out ... --demo   (añade datos ficticios)
 """
 import argparse, base64, datetime as dt, json, os, random, re, sqlite3, struct
+from zoneinfo import ZoneInfo
+TZ = ZoneInfo("Europe/Madrid")
 
 from shapely import wkb
 from shapely.ops import transform
@@ -159,7 +161,7 @@ def generar_html(partes, zonas, empleados, tareas_cat, ruta, demo, usuario=None,
     feats = [{"type": "Feature", "geometry": z["geom"], "properties": {"id": z["id"], "nombre": z["nombre"], "c": z["c"]}}
              for z in zonas.values() if z["pliego"] or z["id"] in usadas]
     datos = {
-        "generado": dt.datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
+        "generado": dt.datetime.now(TZ).strftime("%d/%m/%Y %H:%M:%S"),
         "demo": demo,
         "partes": sorted(partes, key=lambda p: p["fecha"] or "9999", reverse=True),
         "zonas": {"type": "FeatureCollection", "features": feats},
@@ -477,7 +479,7 @@ def generar_excel(partes, empleados, tareas_cat, ruta, demo):
         d.column_dimensions[col].width = w
     d.merge_cells("B1:K1"); d["B1"] = "DASHBOARD PARTES DE TRABAJO · ZONAS VERDES GUADIX"
     d["B1"].font = f_tit; d["B1"].fill = fill_v; d.row_dimensions[1].height = 30
-    d["B2"] = f"Actualizado: {dt.datetime.now():%d/%m/%Y %H:%M}" + ("   ·   DATOS DE EJEMPLO" if demo else "")
+    d["B2"] = f"Actualizado: {dt.datetime.now(TZ):%d/%m/%Y %H:%M}" + ("   ·   DATOS DE EJEMPLO" if demo else "")
     d["B2"].font = Font(name="Arial", size=9, italic=True, color="C0392B" if demo else "6B766D")
 
     hoy = dt.date.today()
