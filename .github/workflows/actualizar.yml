@@ -32,6 +32,7 @@ jobs:
           QFIELDCLOUD_PASSWORD: ${{ secrets.QFC_PASSWORD }}
         run: |
           qfieldcloud-cli download-files --filter "*Infraestruc_Verde.gpkg" --force-download --throw-on-error "${{ secrets.QFC_PROJECT_ID }}" datos
+          qfieldcloud-cli download-files --filter "*Vegetacion_Puntos.gpkg" --force-download --throw-on-error "${{ secrets.QFC_PROJECT_ID }}" datos
           find datos -type f
 
       - name: Generar visor (cifrado)
@@ -42,7 +43,8 @@ jobs:
           test -n "$VISOR_USUARIO" -a -n "$VISOR_CLAVE" || { echo "Faltan los secrets VISOR_USUARIO / VISOR_CLAVE: no se publica sin contraseña"; exit 1; }
           GPKG=$(find datos -name "Infraestruc_Verde.gpkg" | head -1)
           test -n "$GPKG" || { echo "No se ha descargado Infraestruc_Verde.gpkg"; exit 1; }
-          python repo_dashboard_guadix/generar_dashboard.py --gpkg "$GPKG" --out docs --sin-excel
+          ARB=$(find datos -name "Vegetacion_Puntos.gpkg" | head -1)
+          python repo_dashboard_guadix/generar_dashboard.py --gpkg "$GPKG" ${ARB:+--gpkg-arbolado "$ARB"} --out docs --sin-excel
           touch docs/.nojekyll
 
       - name: Publicar cambios
