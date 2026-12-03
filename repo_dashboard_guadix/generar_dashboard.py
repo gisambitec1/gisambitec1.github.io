@@ -139,6 +139,41 @@ def datos_demo(zonas, empleados, tareas_cat, n=140, dias=75):
 
 
 # ---------------------------------------------------------------- HTML
+def leer_arbolado(gpkg):
+    """Árboles (Vegetacion_Puntos, TIPOLOGIA='Arbol') + Tabla_Actuaciones (muchos a uno por id_arbol = ID)."""
+    con = sqlite3.connect(gpkg, timeout=30)
+    con.row_factory = sqlite3.Row
+    tr = Transformer.from_crs(25830, 4326, always_xy=True)
+    cols = {r[1] for r in con.execute("PRAGMA table_info(Vegetacion_Puntos)")}
+    g = lambda r, k: r[k] if k in cols else None
+    arboles = []
+    for r in con.execute("SELECT * FROM Vegetacion_Puntos WHERE TIPOLOGIA = 'Arbol'"):
+        geo = gpkg_geom(r["geom"])
+        if geo is None or geo.is_empty or r["ID"] is None:
+            continue
+        p = geo.geoms[0] if hasattr(geo, "geoms") else geo
+        x, y = tr.transform(p.x, p.y)
+        arboles.append({"id": r["ID"], "c": [round(y, 6), round(x, 6)],
+            "esp": g(r, "ESPECIE") or "", "est": g(r, "ESTADO") or "", "vida": g(r, "ALTABAJA") or "",
+            "ubi": g(r, "UBICACION") or "", "via": g(r, "VIA_PARQUE") or "", "pp": g(r, "PUB_PRIV") or "",
+            "dt": g(r, "DIAM_TRONCO"), "a1": g(r, "ALTURA_1RAMA"), "ac": g(r, "ALTURA_COPA"), "dc": g(r, "DIAM_COPA"),
+            "nf": g(r, "NUM_FUSTES"), "estab": g(r, "ESTABILIDAD") or "", "obs": g(r, "OBSERVACIONES") or "",
+            "inc": ", ".join(lista_concatenada(g(r, "INCIDENCIAS"))), "alta": (g(r, "FECHA_ALTA") or "")[:10]})
+    acols = {r[1] for r in con.execute("PRAGMA table_info(Tabla_Actuaciones)")}
+    h = lambda r, k: r[k] if k in acols else None
+    acts = []
+    for r in con.execute("SELECT * FROM Tabla_Actuaciones"):
+        acts.append({"id": r["fid"], "arb": h(r, "id_arbol"),
+            "tipo": ", ".join(lista_concatenada(h(r, "actuacion"))) or "(sin tipo)",
+            "ejec": ", ".join(lista_concatenada(h(r, "actuacion_ejecutada"))),
+            "fase": h(r, "fase") or "Pendiente", "prio": h(r, "prioridad") or "", "medio": h(r, "medio") or "",
+            "fp": (h(r, "fecha_programacion") or "")[:10], "f": (h(r, "fecha") or "")[:10],
+            "causa": h(r, "causa") or "", "perfil": h(r, "perfil") or "", "obs": h(r, "observ_actuacion") or "",
+            "ayto": "SI" if (h(r, "AYTO") or "") == "SI" else "NO"})
+    con.close()
+    return {"arboles": arboles, "acts": acts}
+
+
 SAL = b"visor-guadix-v1"
 ITER = 310000
 
@@ -156,7 +191,7 @@ def cifrar(obj, usuario, clave):
     return {"iv": b(iv), "ct": b(ct)}
 
 
-def generar_html(partes, zonas, empleados, tareas_cat, ruta, demo, usuario=None, clave=None):
+def generar_html(partes, zonas, empleados, tareas_cat, ruta, demo, usuario=None, clave=None, arbolado=None):
     usadas = {p["zona_id"] for p in partes}
     feats = [{"type": "Feature", "geometry": z["geom"], "properties": {"id": z["id"], "nombre": z["nombre"], "c": z["c"]}}
              for z in zonas.values() if z["pliego"] or z["id"] in usadas]
@@ -167,10 +202,11 @@ def generar_html(partes, zonas, empleados, tareas_cat, ruta, demo, usuario=None,
         "zonas": {"type": "FeatureCollection", "features": feats},
         "empleados": empleados,
         "tareas": tareas_cat,
+        "arb": arbolado,
     }
     if usuario and clave:
         enc = cifrar(datos, usuario, clave)
-        html = PLANTILLA.replace("/*__ENC__*/null", json.dumps(enc)).replace("/*__ITER__*/0", str(ITER))
+        html = PLANTILLA.replace("/*__ENC__*/null", '"ext"').replace("/*__ITER__*/0", str(ITER))
         contenido_js = "window.DATOS_GUADIX_ENC=" + json.dumps(enc) + ";"
     else:
         html = PLANTILLA.replace("/*__DATOS__*/null", json.dumps(datos, ensure_ascii=False))
@@ -244,13 +280,22 @@ tr.fila{cursor:pointer}tr.fila:hover td{background:#F0F4EF}
 .chip.est-Programada.on{background:#1F5FA8;border-color:#1F5FA8}.chip.est-Anulada.on{background:#777;border-color:#777}
 .num{text-align:right;font-variant-numeric:tabular-nums}
 @media(max-width:1000px){.kpis{grid-template-columns:repeat(3,1fr)}.grid{grid-template-columns:1fr}}
+nav.tabs{display:flex;gap:4px;margin-left:auto;margin-right:16px}
+.tab{font:inherit;font-size:14px;padding:7px 16px;border:1px solid rgba(255,255,255,.6);border-radius:6px;background:transparent;color:#fff;cursor:pointer}
+.tab.on{background:#fff;color:var(--v);font-weight:600}
+.stabs{display:flex;gap:6px;margin:4px 0 10px}.stab{font:inherit;font-size:12px;padding:4px 12px;border:1px solid var(--ln);border-radius:14px;background:#fff;cursor:pointer}.stab.on{background:var(--v);color:#fff;border-color:var(--v)}
+.dl{display:grid;grid-template-columns:140px 1fr;gap:5px 10px;font-size:13px}.dl b{color:var(--mu);font-weight:500}
+.hist{max-height:360px;overflow:auto;font-size:12px}.hist .it{border-left:3px solid var(--ln);padding:5px 8px;margin-bottom:6px;background:#FAFBF9}
+.hist .it.Pendiente{border-color:#f28c1e}.hist .it.Programada{border-color:#1F5FA8}.hist .it.Ejecutada{border-color:#2e9b46}
+.bd-Pendiente{background:#FDEBD5;color:#A65A00}.chip.est-Pendiente.on{background:#E07B00;border-color:#E07B00}
 </style></head><body>
 <div id="login" class="login" hidden><form id="fLogin"><h2>Partes de trabajo · Guadix</h2>
  <label>Usuario</label><input id="lUser" autocomplete="username" required>
  <label>Contraseña</label><input id="lPass" type="password" autocomplete="current-password" required>
  <button type="submit" id="lBtn">Entrar</button><div id="lErr" class="lerr"></div></form></div>
-<header><h1>Partes de trabajo · Zonas verdes de Guadix</h1><span><span id="gen"></span> <button id="act" class="act">⟳ Actualizar</button></span></header><div id="aviso" class="aviso" hidden></div>
+<header><h1>Gestión del servicio · Guadix</h1><nav class="tabs"><button class="tab on" data-t="ZV">Zonas verdes</button><button class="tab" data-t="ARB" id="tabBtnARB">Arbolado</button></nav><span><span id="gen"></span> <button id="act" class="act">⟳ Actualizar</button></span></header><div id="aviso" class="aviso" hidden></div>
 <div id="demo" class="demo" hidden>DATOS DE EJEMPLO · Este dashboard contiene partes ficticios para revisar el diseño</div>
+<div id="tabZV">
 <div class="filtros">
  <div><label>Desde</label><input type="date" id="desde"></div>
  <div><label>Hasta</label><input type="date" id="hasta"></div>
@@ -280,6 +325,42 @@ tr.fila{cursor:pointer}tr.fila:hover td{background:#F0F4EF}
 </div>
 <div class="tabla card"><h2>Partes (<span id="nFil">0</span>) · pincha una fila para verla en el mapa</h2>
 <table><thead><tr><th>Fecha</th><th>Estado</th><th>Zona</th><th>Empleados</th><th>Tareas (horas)</th><th class="num">H/trabajador</th><th class="num">H. totales</th><th class="num">Extra</th><th class="num">Pelig.</th><th>Observaciones</th></tr></thead><tbody id="tb"></tbody></table></div>
+</div><!-- /tabZV -->
+<div id="tabARB" hidden>
+<div class="filtros">
+ <div><label>Vida</label><select id="aVida"><option value="Dado de alta">Dado de alta</option><option value="">Todos</option><option value="Propuesto">Propuesto</option><option value="Dado de baja">Dado de baja</option></select></div>
+ <div><label>Estado vitalidad</label><select id="aEst"><option value="">Todos</option></select></div>
+ <div><label>Especie</label><select id="aEsp"><option value="">Todas</option></select></div>
+ <div><label>Ubicación</label><select id="aUbi"><option value="">Todas</option></select></div>
+ <div><label>Buscar nº árbol</label><input id="aQ" type="search" placeholder="ID" style="width:90px"></div>
+ <div><label>Estado actuación</label><div class="chips" id="aFase"></div></div>
+ <div><label>Tipo actuación</label><select id="aTipo"><option value="">Todos</option></select></div>
+ <div><label>Prioridad</label><select id="aPrio"><option value="">Todas</option></select></div>
+ <div><label>Programada por</label><select id="aAyto"><option value="">Todos</option><option value="SI">AYTO</option><option value="NO">Nosotros</option></select></div>
+ <div><label>Desde</label><input type="date" id="aDesde"></div>
+ <div><label>Hasta</label><input type="date" id="aHasta"></div>
+ <button class="reset" id="aReset">Quitar filtros</button>
+</div>
+<div class="activos" id="aActivos"></div>
+<div class="kpis">
+ <div class="kpi"><b id="akArb">0</b><span>Árboles en el mapa</span></div>
+ <div class="kpi"><b id="akConP">0</b><span>Con actuación pendiente o programada</span></div>
+ <div class="kpi"><b id="akAct">0</b><span>Actuaciones (según filtros)</span></div>
+ <div class="kpi"><b id="akPend">0</b><span>Pendientes</span></div>
+ <div class="kpi"><b id="akProg">0</b><span>Programadas</span></div>
+ <div class="kpi"><b id="akAyto">0</b><span>Programadas por el AYTO</span></div>
+</div>
+<div class="grid">
+ <div class="card"><h2>Arbolado · pincha un árbol para ver su ficha</h2><div id="mapaA" style="height:560px;border-radius:8px"></div>
+  <div class="ley"><i style="background:#e31a1c"></i>pendiente/programada por AYTO <i style="background:#f28c1e"></i>pendiente/programada <i style="background:#2e9b46"></i>sin actuaciones pendientes <i style="background:#9aa19a"></i>baja / propuesto</div></div>
+ <div class="lado">
+  <div class="card" id="ficha"><h2>Ficha del árbol</h2><div class="ley">Pincha un árbol en el mapa o una fila de la tabla.</div></div>
+  <div class="card"><h2>Actuaciones por tipo · pincha para filtrar</h2><div class="bars" id="aBars"></div></div>
+ </div>
+</div>
+<div class="tabla card"><h2>Actuaciones (<span id="aN">0</span>) · pincha una fila para ver el árbol</h2>
+<table><thead><tr><th>F. programación</th><th>F. actuación</th><th>Estado</th><th>Árbol</th><th>Especie</th><th>Ubicación</th><th>Actuación</th><th>Prioridad</th><th>Medio</th><th>Por</th><th>Motivo</th><th>Observaciones</th></tr></thead><tbody id="aTb"></tbody></table></div>
+</div><!-- /tabARB -->
 <script>
 let D=/*__DATOS__*/null;
 function arrancar(){
@@ -367,6 +448,7 @@ function upd(){
  $('activos').textContent=a.length?'Filtrando por → '+a.join(' · '):'';
 }
 upd();
+iniciarPestanas();
 setInterval(async()=>{const N=await obtener();if(N&&N.generado!==D.generado)$('act').click()},120000);
 function aviso(t){$('aviso').textContent=t;$('aviso').hidden=false;clearTimeout(aviso.t);aviso.t=setTimeout(()=>$('aviso').hidden=true,4000)}
 function rellenarSelects(){const z=$('zona').value,t=$('tarea').value;
@@ -378,9 +460,94 @@ $('act').onclick=async()=>{const b=$('act');b.disabled=true;b.textContent='⟳ C
  const N=await obtener();b.disabled=false;b.textContent='⟳ Actualizar';
  if(!N){aviso('No se han podido leer los datos');return}
  const antes=D.generado;D=N;capa.clearLayers();capa.addData(D.zonas);rellenarSelects();
- $('gen').textContent='Actualizado: '+D.generado;$('demo').hidden=!D.demo;upd();
+ $('gen').textContent='Actualizado: '+D.generado;$('demo').hidden=!D.demo;upd();if(window.ARB)ARB.cargar();
  aviso(antes===D.generado?'Ya tienes los datos más recientes ('+D.generado+')':'Datos actualizados: '+D.partes.length+' partes')};
 }  // fin arrancar
+
+// ================= PESTAÑAS =================
+function iniciarPestanas(){
+ if(!D.arb){$('tabBtnARB').hidden=true;return}
+ document.querySelectorAll('nav.tabs .tab').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav.tabs .tab').forEach(x=>x.classList.toggle('on',x===b));
+  $('tabZV').hidden=b.dataset.t!=='ZV';$('tabARB').hidden=b.dataset.t!=='ARB';
+  if(b.dataset.t==='ARB'){if(!window.ARB)window.ARB=crearArbolado();setTimeout(()=>ARB.map.invalidateSize(),50)}
+  else setTimeout(()=>window.dispatchEvent(new Event('resize')),50);
+ })}
+
+// ================= ARBOLADO =================
+function crearArbolado(){
+ const FASES=['Pendiente','Programada','Ejecutada'];
+ const FA={vida:'Dado de alta',est:'',esp:'',ubi:'',q:'',tipo:'',prio:'',ayto:'',desde:'',hasta:'',fase:new Set(['Pendiente','Programada']),sel:null};
+ let A=[],ACT=[],porArbol=new Map(),porId=new Map(),encuadrado=false,sub='datos';
+ const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+ const fd2=s=>s?s.split('-').reverse().join('/'):'';
+ const fe=a=>a.fp||a.f||'';
+ const mapA=L.map('mapaA',{preferCanvas:true});
+ L.tileLayer.wms('https://www.ign.es/wms-inspire/pnoa-ma',{layers:'OI.OrthoimageCoverage',format:'image/jpeg',maxZoom:21,attribution:'Ortofoto PNOA © IGN'}).addTo(mapA);
+ const capaA=L.layerGroup().addTo(mapA);let marcas=new Map();
+ const opts=(sel,arr)=>{const v=$(sel).value;$(sel).length=1;arr.forEach(x=>$(sel).add(new Option(x,x)));$(sel).value=v};
+ const uniq=a=>[...new Set(a.filter(Boolean))].sort((x,y)=>String(x).localeCompare(String(y),'es'));
+ FASES.forEach(f=>{const c=document.createElement('span');c.className='chip est-'+f;c.textContent=f;c.dataset.s=f;
+  c.onclick=()=>{FA.fase.has(f)?FA.fase.delete(f):FA.fase.add(f);upd()};$('aFase').appendChild(c)});
+ const M={aVida:'vida',aEst:'est',aEsp:'esp',aUbi:'ubi',aTipo:'tipo',aPrio:'prio',aAyto:'ayto',aDesde:'desde',aHasta:'hasta'};
+ for(const [id,k] of Object.entries(M))$(id).onchange=e=>{FA[k]=e.target.value;upd()};
+ $('aQ').oninput=e=>{FA.q=e.target.value.trim();upd()};
+ $('aReset').onclick=()=>{Object.assign(FA,{vida:'Dado de alta',est:'',esp:'',ubi:'',q:'',tipo:'',prio:'',ayto:'',desde:'',hasta:''});
+  FA.fase=new Set(['Pendiente','Programada']);for(const [id,k] of Object.entries(M))$(id).value=FA[k];$('aQ').value='';upd()};
+ function cargar(){
+  A=D.arb.arboles;ACT=D.arb.acts;porId=new Map(A.map(t=>[t.id,t]));porArbol=new Map();
+  ACT.forEach(a=>{if(!porArbol.has(a.arb))porArbol.set(a.arb,[]);porArbol.get(a.arb).push(a)});
+  porArbol.forEach(l=>l.sort((x,y)=>fe(y).localeCompare(fe(x))));
+  opts('aEst',uniq(A.map(t=>t.est)));opts('aEsp',uniq(A.map(t=>t.esp)));opts('aUbi',uniq(A.map(t=>t.ubi)));
+  opts('aTipo',uniq(ACT.map(a=>a.tipo)));opts('aPrio',uniq(ACT.map(a=>a.prio)));
+  capaA.clearLayers();marcas=new Map();
+  A.forEach(t=>{const m=L.circleMarker(t.c,{radius:5,weight:1,color:'#fff',fillOpacity:.95});
+   m.on('click',()=>seleccionar(t.id,false));m.bindTooltip(()=>`<b>Árbol ${t.id}</b><br>${esc(t.esp)}<br>${esc(t.ubi)}`);marcas.set(t.id,m)});
+  if(!encuadrado){encuadrado=true;const b=L.latLngBounds(A.filter(t=>t.vida==='Dado de alta').map(t=>t.c));
+   b.isValid()?mapA.fitBounds(b,{padding:[10,10]}):mapA.setView([37.30,-3.137],15)}
+  upd();if(FA.sel&&porId.has(FA.sel))ficha(FA.sel)}
+ const pasaArbol=t=>(!FA.vida||t.vida===FA.vida)&&(!FA.est||t.est===FA.est)&&(!FA.esp||t.esp===FA.esp)&&(!FA.ubi||t.ubi===FA.ubi)&&(!FA.q||String(t.id)===FA.q);
+ const pasaAct=(a,ign)=>FA.fase.has(a.fase)&&(ign==='tipo'||!FA.tipo||a.tipo===FA.tipo)&&(!FA.prio||a.prio===FA.prio)&&(!FA.ayto||a.ayto===FA.ayto)
+  &&(!FA.desde||(fe(a)&&fe(a)>=FA.desde))&&(!FA.hasta||(fe(a)&&fe(a)<=FA.hasta));
+ const filtroAct=()=>FA.tipo||FA.prio||FA.ayto||FA.desde||FA.hasta;
+ const abiertas=t=>(porArbol.get(t.id)||[]).filter(a=>a.fase==='Pendiente'||a.fase==='Programada');
+ function color(t){if(t.vida&&t.vida!=='Dado de alta')return '#9aa19a';const l=abiertas(t);
+  if(l.some(a=>a.ayto==='SI'))return '#e31a1c';if(l.length)return '#f28c1e';return '#2e9b46'}
+ function upd(){
+  document.querySelectorAll('#aFase .chip').forEach(c=>c.classList.toggle('on',FA.fase.has(c.dataset.s)));
+  const arbs=A.filter(pasaArbol);const ok=new Set(arbs.map(t=>t.id));
+  const acts=ACT.filter(a=>ok.has(a.arb)&&pasaAct(a));const conAct=new Set(acts.map(a=>a.arb));
+  const vis=filtroAct()?arbs.filter(t=>conAct.has(t.id)):arbs;
+  capaA.clearLayers();vis.forEach(t=>{const m=marcas.get(t.id);const s=FA.sel===t.id;
+   m.setStyle({fillColor:color(t),color:s?'#000':'#fff',weight:s?3:1});m.setRadius(s?9:5);capaA.addLayer(m);if(s)m.bringToFront()});
+  const n=x=>x.toLocaleString('es-ES');
+  $('akArb').textContent=n(vis.length);$('akConP').textContent=n(vis.filter(t=>abiertas(t).length).length);
+  $('akAct').textContent=n(acts.length);$('akPend').textContent=n(acts.filter(a=>a.fase==='Pendiente').length);
+  $('akProg').textContent=n(acts.filter(a=>a.fase==='Programada').length);$('akAyto').textContent=n(acts.filter(a=>a.ayto==='SI').length);
+  const ct={};ACT.filter(a=>ok.has(a.arb)&&pasaAct(a,'tipo')).forEach(a=>ct[a.tipo]=(ct[a.tipo]||0)+1);
+  const mx=Math.max(1,...Object.values(ct));
+  $('aBars').innerHTML=Object.entries(ct).sort((a,b)=>b[1]-a[1]).map(([t,c])=>`<div class="bar${FA.tipo===t?' on':''}" data-t="${esc(t)}"><span class="n" title="${esc(t)}">${esc(t)}</span><span class="t" style="width:${c/mx*100}%"></span><span class="v">${c}</span></div>`).join('')||'<div class="ley">Sin actuaciones con estos filtros</div>';
+  document.querySelectorAll('#aBars .bar').forEach(b=>b.onclick=()=>{FA.tipo=FA.tipo===b.dataset.t?'':b.dataset.t;$('aTipo').value=FA.tipo;upd()});
+  $('aN').textContent=n(acts.length)+(acts.length>600?' · se muestran las 600 más recientes':'');
+  const ord=acts.slice().sort((x,y)=>fe(y).localeCompare(fe(x))).slice(0,600);
+  $('aTb').innerHTML=ord.map(a=>{const t=porId.get(a.arb)||{};return `<tr class="fila" data-a="${a.arb}"><td>${fd2(a.fp)}</td><td>${fd2(a.f)}</td><td><span class="bd bd-${a.fase}">${a.fase}</span></td><td>${a.arb??''}</td><td>${esc(t.esp)}</td><td>${esc(t.ubi)}</td><td>${esc(a.tipo)}${a.ejec?'<br><small>Ejec.: '+esc(a.ejec)+'</small>':''}</td><td>${esc(a.prio)}</td><td>${esc(a.medio)}</td><td>${a.ayto==='SI'?'<b style="color:#e31a1c">AYTO</b>':'Nosotros'}</td><td>${esc(a.causa)}</td><td>${esc(a.obs)}</td></tr>`}).join('');
+  document.querySelectorAll('#aTb tr').forEach(r=>r.onclick=()=>seleccionar(+r.dataset.a,true));
+  const x=[];if(FA.vida)x.push('Vida: '+FA.vida);if(FA.est)x.push('Estado: '+FA.est);if(FA.esp)x.push('Especie: '+FA.esp);if(FA.ubi)x.push('Ubicación: '+FA.ubi);if(FA.q)x.push('Árbol '+FA.q);
+  if(FA.tipo)x.push('Tipo: '+FA.tipo);if(FA.prio)x.push('Prioridad: '+FA.prio);if(FA.ayto)x.push(FA.ayto==='SI'?'Programadas por AYTO':'Programadas por nosotros');
+  if(FA.desde||FA.hasta)x.push(`Fechas: ${fd2(FA.desde)||'…'} – ${fd2(FA.hasta)||'…'}`);x.push('Actuaciones: '+([...FA.fase].join(', ')||'ninguna'));
+  $('aActivos').textContent='Filtrando por → '+x.join(' · ');
+ }
+ function seleccionar(id,zoom){const t=porId.get(id);if(!t)return;FA.sel=id;if(zoom)mapA.setView(t.c,Math.max(mapA.getZoom(),19));ficha(id);upd()}
+ function ficha(id){const t=porId.get(id);if(!t)return;const h=porArbol.get(id)||[];
+  const v=(k,x)=>x!==null&&x!==undefined&&x!==''?`<b>${k}</b><span>${esc(x)}</span>`:'';
+  const datos=`<div class="dl">${v('Especie',t.esp)}${v('Ubicación',t.ubi)}${v('Vía / parque',t.via)}${v('Vida',t.vida)}${v('Estado vitalidad',t.est)}${v('Estabilidad',t.estab)}${v('Diám. tronco (cm)',t.dt)}${v('Altura 1ª rama (m)',t.a1)}${v('Altura copa (m)',t.ac)}${v('Diám. copa (m)',t.dc)}${v('Nº fustes',t.nf)}${v('Público / privado',t.pp)}${v('Advertencias',t.inc)}${v('Fecha alta',fd2(t.alta))}${v('Observaciones',t.obs)}</div>`;
+  const hist=h.length?h.map(a=>`<div class="it ${a.fase}"><b>${esc(a.tipo)}</b> · <span class="bd bd-${a.fase}">${a.fase}</span>${a.ayto==='SI'?' · <b style="color:#e31a1c">AYTO</b>':''}<br>${a.fp?'Programada: '+fd2(a.fp)+' · ':''}${a.f?'Actuación: '+fd2(a.f)+' · ':''}${a.prio?'Prioridad '+esc(a.prio):''}${a.medio?' · '+esc(a.medio):''}${a.ejec?'<br>Ejecutada: '+esc(a.ejec):''}${a.causa?'<br>Motivo: '+esc(a.causa):''}${a.obs?'<br>'+esc(a.obs):''}</div>`).join(''):'<div class="ley">Sin actuaciones registradas</div>';
+  $('ficha').innerHTML=`<h2>Árbol ${t.id} · ${esc(t.esp)}</h2><div class="stabs"><button class="stab ${sub==='datos'?'on':''}" data-s="datos">Datos</button><button class="stab ${sub==='hist'?'on':''}" data-s="hist">Histórico (${h.length})</button></div><div>${sub==='datos'?datos:'<div class="hist">'+hist+'</div>'}</div>`;
+  $('ficha').querySelectorAll('.stab').forEach(b=>b.onclick=()=>{sub=b.dataset.s;ficha(id)})}
+ cargar();
+ return {map:mapA,cargar};
+}
+
 
 // ---------- acceso y cifrado
 const $=id=>document.getElementById(id);
@@ -392,7 +559,7 @@ async function descifrar(e,k){const pt=await crypto.subtle.decrypt({name:'AES-GC
 function cargarJs(){return new Promise(r=>{delete window.DATOS_GUADIX;delete window.DATOS_GUADIX_ENC;const s=document.createElement('script');
  s.src='dashboard_datos.js?t='+Date.now();s.onload=()=>{s.remove();r(window.DATOS_GUADIX_ENC||window.DATOS_GUADIX||null)};s.onerror=()=>{s.remove();r(null)};document.body.appendChild(s)})}
 async function obtener(){const r=await cargarJs();if(!r)return null;if(!r.ct)return r;try{return await descifrar(r,KEY)}catch(e){return null}}
-async function entrarCon(k){D=await descifrar(ENC,k);KEY=k;$('login').hidden=true;arrancar()}
+async function entrarCon(k){const e=ENC==="ext"?await cargarJs():ENC;if(!e||!e.ct)throw new Error("sin datos");D=await descifrar(e,k);KEY=k;$('login').hidden=true;arrancar()}
 if(!ENC){arrancar()}else{
  $('login').hidden=false;
  (async()=>{const g=sessionStorage.getItem('kvg');if(g){try{const k=await crypto.subtle.importKey('raw',b64(g),'AES-GCM',true,['decrypt']);await entrarCon(k)}catch(e){sessionStorage.removeItem('kvg')}}})();
@@ -577,6 +744,7 @@ def generar_excel(partes, empleados, tareas_cat, ruta, demo):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--gpkg", required=True)
+    ap.add_argument("--gpkg-arbolado", help="Vegetacion_Puntos.gpkg (pestaña Arbolado)")
     ap.add_argument("--out", default="salida")
     ap.add_argument("--demo", action="store_true", help="añade partes ficticios para revisar el diseño")
     ap.add_argument("--sin-excel", action="store_true", help="genera solo el visor HTML")
@@ -595,7 +763,9 @@ def main():
     usuario, clave = os.environ.get("VISOR_USUARIO"), os.environ.get("VISOR_CLAVE")
     if bool(usuario) != bool(clave):
         raise SystemExit("Falta VISOR_USUARIO o VISOR_CLAVE")
-    generar_html(partes, zonas, empleados, tareas, os.path.join(a.out, "index.html" if a.sin_excel else "dashboard_partes_guadix.html"), a.demo, usuario, clave)
+    arbolado = leer_arbolado(a.gpkg_arbolado) if a.gpkg_arbolado else None
+    if arbolado: print(f"Arbolado: {len(arbolado['arboles'])} árboles · {len(arbolado['acts'])} actuaciones")
+    generar_html(partes, zonas, empleados, tareas, os.path.join(a.out, "index.html" if a.sin_excel else "dashboard_partes_guadix.html"), a.demo, usuario, clave, arbolado)
     print("Visor cifrado con usuario y contraseña" if clave else "AVISO: visor SIN contraseña")
     if a.sin_excel:
         print(f"{len(partes)} partes · {len(zonas)} zonas -> {a.out}")
